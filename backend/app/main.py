@@ -1,31 +1,388 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from __future__ import annotations
 
-from .config import settings
+import ast
+import json
+import logging
+import math
+import operator
+import sqlite3
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from pypdf import PdfReader
+
+from .config import BACKEND_DIR, settings
+from .engine import generate_text, selected_engine
 from .health import router as health_router
 
-app = FastAPI(
-    title=settings.app_name,
-    version=settings.api_version,
-    description="Personal AI assistant API — JARVIS 5.0.",
-)
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("jarvis")
+DATA_DIR = BACKEND_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "jarvis.db"
+MAX_PDF_BYTES = 15 * 1024 * 1024
+MAX_PDF_CHARS = 120_000
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(settings.allowed_origins),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-)
-
+app = FastAPI(title=settings.app_name, version=settings.api_version, description="Personal AI assistant API — JARVIS 5.0.")
+app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins), allow_credentials=False,
+                   allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type"])
 app.include_router(health_router, prefix="/api")
+
+
+def connect() -> sqlite3.Connection:
+    db = sqlite3.connect(DB_PATH, timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    return db
+
+
+def init_db() -> None:
+    with connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL CHECK(role IN ('user','assistant')), content TEXT NOT NULL, model TEXT, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS subjects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, code TEXT NOT NULL DEFAULT '', daily_minutes INTEGER NOT NULL DEFAULT 60, exam_date TEXT);
+        CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', task_date TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30, completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL, text TEXT NOT NULL, pages INTEGER NOT NULL, created_at TEXT NOT NULL);
+        """)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def rows(sql: str, args: tuple = ()) -> list[dict[str, Any]]:
+    with connect() as db:
+        return [dict(r) for r in db.execute(sql, args).fetchall()]
+
+
+def execute(sql: str, args: tuple = ()) -> int:
+    with connect() as db:
+        cur = db.execute(sql, args)
+        return int(cur.lastrowid or 0)
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=12000)
+    task: str = Field(default="answer", pattern="^(answer|summary|notes|quiz|flashcards)$")
+    document_id: str | None = None
+    context: str = Field(default="", max_length=MAX_PDF_CHARS)
+
+
+class NoteInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=50000)
+
+
+class SubjectInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    code: str = Field(default="", max_length=30)
+    daily_minutes: int = Field(default=60, ge=15, le=480)
+    exam_date: str | None = None
+
+
+class TaskInput(BaseModel):
+    title: str = Field(min_length=1, max_length=240)
+    subject: str = Field(default="", max_length=120)
+    task_date: str = Field(default_factory=lambda: date.today().isoformat())
+    minutes: int = Field(default=30, ge=5, le=720)
+
+
+class TaskPatch(BaseModel):
+    completed: bool
+
+
+class AgentRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=3000)
+    max_steps: int = Field(default=3, ge=1, le=4)
 
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {
-        "service": settings.app_name,
-        "message": "JARVIS 5.0 backend is running.",
-        "health": "/api/health",
-        "docs": "/docs",
+    return {"service": settings.app_name, "message": "JARVIS 5.0 backend is running.", "health": "/api/health", "docs": "/docs"}
+
+
+@app.get("/api/status")
+async def status() -> dict[str, Any]:
+    provider = selected_engine()
+    return {"service": "JARVIS 5.0", "ai_engine": provider, "ai_available": provider in {"gemini", "ollama"},
+            "model": settings.gemini_model if provider == "gemini" else settings.ollama_model if provider == "ollama" else "offline",
+            "storage": "local SQLite", "features": ["chat", "history", "notes", "subjects", "tasks", "pdf", "flashcards", "agent"]}
+
+
+def offline_reply(question: str) -> str:
+    q = question.lower()
+    if any(word in q for word in ("hello", "hi jarvis", "hey jarvis")):
+        return "Hello! I'm JARVIS 5.0. I can help with questions, coding, study plans, notes and your uploaded PDFs. Configure Gemini or start Ollama for AI-powered replies."
+    if "what can you do" in q or "features" in q:
+        return "I can chat, explain concepts, summarize text, create quizzes and flashcards, read uploaded PDFs, save notes, organize subjects and tasks, and run read-only agent tools. AI answers need Gemini or local Ollama."
+    return "The AI provider is not configured or is currently unavailable. Add GEMINI_API_KEY to backend/.env or start Ollama locally. I won't invent an AI-generated answer."
+
+
+def make_prompt(req: ChatRequest, history: list[dict[str, Any]], document_text: str) -> str:
+    modes = {
+        "answer": "Answer the exact question first. Explain clearly with examples. Match the requested depth.",
+        "summary": "Create a structured, exam-ready summary with definitions, key points, examples and likely questions.",
+        "notes": "Create concise revision notes with headings, bullets, definitions and a quick recap.",
+        "quiz": "Create exactly five MCQs, each with four options, the correct answer and a brief explanation.",
+        "flashcards": "Create 10 distinct flashcards using exactly this format: Q: question then A: answer, one pair per two lines."
     }
+    recent = "\n".join(f'{m["role"]}: {m["content"][:1000]}' for m in history[-8:])
+    return ("You are JARVIS 5.0, a helpful personal AI and study assistant. Be honest, clear and practical. "
+            "Explain difficult topics step by step in simple English. Never claim to perform actions you did not perform. "
+            "If document text is supplied, use it as the primary source and cite only page markers present in it.\n\n"
+            f"MODE: {modes[req.task]}\n\nRECENT CHAT:\n{recent or '(none)'}\n\n"
+            f"DOCUMENT TEXT:\n{document_text[:MAX_PDF_CHARS] if document_text else '(no document attached)'}\n\n"
+            f"USER QUESTION:\n{req.question.strip()}")
+
+
+@app.post("/api/chat")
+async def chat(req: ChatRequest) -> dict[str, Any]:
+    doc_text = req.context
+    doc = None
+    if req.document_id:
+        doc = next(iter(rows("SELECT text,filename FROM documents WHERE id=?", (req.document_id,))), None)
+        if not doc:
+            raise HTTPException(404, "Document not found. Upload it again.")
+        doc_text = doc["text"]
+    history = rows("SELECT role,content FROM messages ORDER BY id DESC LIMIT 10")
+    history.reverse()
+    with connect() as db:
+        db.execute("INSERT INTO messages(role,content,created_at) VALUES('user',?,?)", (req.question.strip(), now_iso()))
+    try:
+        answer, model = await generate_text(make_prompt(req, history, doc_text))
+        used_ai = True
+    except HTTPException as exc:
+        if exc.status_code not in (502, 503, 504):
+            raise
+        logger.info("AI unavailable; using explicit offline response.")
+        answer, model, used_ai = offline_reply(req.question), "offline", False
+    with connect() as db:
+        db.execute("INSERT INTO messages(role,content,model,created_at) VALUES('assistant',?,?,?)", (answer, model, now_iso()))
+    return {"answer": answer, "model": model, "used_ai": used_ai, "sources": [{"filename": doc["filename"]}] if doc else []}
+
+
+@app.get("/api/chat/history")
+async def chat_history(limit: int = 100) -> list[dict[str, Any]]:
+    limit = max(1, min(limit, 300))
+    result = rows("SELECT id,role,content,model,created_at FROM messages ORDER BY id DESC LIMIT ?", (limit,))
+    return list(reversed(result))
+
+
+@app.delete("/api/chat/history")
+async def clear_history() -> dict[str, bool]:
+    with connect() as db:
+        db.execute("DELETE FROM messages")
+    return {"success": True}
+
+
+@app.get("/api/notes")
+async def list_notes() -> list[dict[str, Any]]:
+    return rows("SELECT * FROM notes ORDER BY updated_at DESC")
+
+
+@app.post("/api/notes")
+async def create_note(data: NoteInput) -> dict[str, Any]:
+    stamp = now_iso()
+    note_id = execute("INSERT INTO notes(title,content,created_at,updated_at) VALUES(?,?,?,?)", (data.title.strip(), data.content.strip(), stamp, stamp))
+    return next(iter(rows("SELECT * FROM notes WHERE id=?", (note_id,))), {})
+
+
+@app.patch("/api/notes/{note_id}")
+async def edit_note(note_id: int, data: NoteInput) -> dict[str, Any]:
+    with connect() as db:
+        cur = db.execute("UPDATE notes SET title=?,content=?,updated_at=? WHERE id=?", (data.title.strip(), data.content.strip(), now_iso(), note_id))
+        if not cur.rowcount:
+            raise HTTPException(404, "Note not found")
+    return next(iter(rows("SELECT * FROM notes WHERE id=?", (note_id,))), {})
+
+
+@app.delete("/api/notes/{note_id}")
+async def delete_note(note_id: int) -> dict[str, bool]:
+    with connect() as db:
+        cur = db.execute("DELETE FROM notes WHERE id=?", (note_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Note not found")
+    return {"success": True}
+
+
+@app.get("/api/subjects")
+async def list_subjects() -> list[dict[str, Any]]:
+    return rows("SELECT * FROM subjects ORDER BY name")
+
+
+@app.post("/api/subjects")
+async def create_subject(data: SubjectInput) -> dict[str, Any]:
+    subject_id = execute("INSERT INTO subjects(name,code,daily_minutes,exam_date) VALUES(?,?,?,?)", (data.name.strip(), data.code.strip(), data.daily_minutes, data.exam_date))
+    return next(iter(rows("SELECT * FROM subjects WHERE id=?", (subject_id,))), {})
+
+
+@app.delete("/api/subjects/{subject_id}")
+async def delete_subject(subject_id: int) -> dict[str, bool]:
+    with connect() as db:
+        cur = db.execute("DELETE FROM subjects WHERE id=?", (subject_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Subject not found")
+    return {"success": True}
+
+
+@app.get("/api/tasks")
+async def list_tasks() -> list[dict[str, Any]]:
+    return rows("SELECT * FROM tasks ORDER BY completed,task_date,id")
+
+
+@app.post("/api/tasks")
+async def create_task(data: TaskInput) -> dict[str, Any]:
+    task_id = execute("INSERT INTO tasks(title,subject,task_date,minutes,created_at) VALUES(?,?,?,?,?)", (data.title.strip(), data.subject.strip(), data.task_date, data.minutes, now_iso()))
+    return next(iter(rows("SELECT * FROM tasks WHERE id=?", (task_id,))), {})
+
+
+@app.patch("/api/tasks/{task_id}")
+async def complete_task(task_id: int, data: TaskPatch) -> dict[str, Any]:
+    with connect() as db:
+        cur = db.execute("UPDATE tasks SET completed=? WHERE id=?", (int(data.completed), task_id))
+        if not cur.rowcount:
+            raise HTTPException(404, "Task not found")
+    return next(iter(rows("SELECT * FROM tasks WHERE id=?", (task_id,))), {})
+
+
+@app.delete("/api/tasks/{task_id}")
+async def delete_task(task_id: int) -> dict[str, bool]:
+    with connect() as db:
+        cur = db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Task not found")
+    return {"success": True}
+
+
+@app.post("/api/study/plan")
+async def study_plan(days: int = 7) -> dict[str, Any]:
+    days = max(1, min(days, 30))
+    subjects = rows("SELECT * FROM subjects ORDER BY exam_date IS NULL,exam_date,name")
+    if not subjects:
+        raise HTTPException(400, "Add at least one subject first.")
+    today = date.today()
+    tasks = []
+    for offset in range(days):
+        subject = subjects[offset % len(subjects)]
+        due = date.fromisoformat(subject["exam_date"]) if subject["exam_date"] else None
+        left = (due - today).days if due else None
+        topic = "Priority revision" if left is not None and left <= 7 else "Revision and practice"
+        tasks.append({"day": offset + 1, "date": (today + timedelta(days=offset)).isoformat(),
+                      "subject": subject["name"], "minutes": subject["daily_minutes"], "topic": topic})
+    return {"tasks": tasks, "created_at": now_iso()}
+
+
+@app.post("/api/pdf/extract")
+async def extract_pdf(file: UploadFile = File(...)) -> dict[str, Any]:
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(400, "Please upload a PDF file.")
+    content = await file.read(MAX_PDF_BYTES + 1)
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(413, "PDF must be 15 MB or smaller.")
+    try:
+        from io import BytesIO
+        reader = PdfReader(BytesIO(content), strict=True)
+        if reader.is_encrypted:
+            raise HTTPException(400, "Password-protected PDFs are not supported.")
+        page_text = []
+        for index, page in enumerate(reader.pages[:200], start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                page_text.append(f"PAGE {index}\n{text}")
+        extracted = "\n\n".join(page_text)[:MAX_PDF_CHARS]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.info("PDF extraction rejected: %s", type(exc).__name__)
+        raise HTTPException(400, "Could not read this PDF. Check that it is a valid, text-based PDF.") from exc
+    if not extracted:
+        raise HTTPException(422, "No selectable text was found. Scanned-image PDFs need OCR, which is not included yet.")
+    document_id = str(uuid.uuid4())
+    execute("INSERT INTO documents(id,filename,text,pages,created_at) VALUES(?,?,?,?,?)", (document_id, Path(file.filename).name[:200], extracted, len(reader.pages), now_iso()))
+    return {"document_id": document_id, "filename": Path(file.filename).name, "pages": len(reader.pages), "characters": len(extracted), "text": extracted}
+
+
+@app.get("/api/flashcards")
+async def list_flashcards() -> list[dict[str, Any]]:
+    return rows("SELECT * FROM flashcards ORDER BY id DESC LIMIT 200")
+
+
+@app.post("/api/flashcards/generate")
+async def generate_flashcards(topic: str = "General study", count: int = 10, document_id: str | None = None) -> dict[str, Any]:
+    count = max(1, min(count, 30))
+    source = topic
+    if document_id:
+        doc = next(iter(rows("SELECT text FROM documents WHERE id=?", (document_id,))), None)
+        if not doc:
+            raise HTTPException(404, "Document not found")
+        source = doc["text"][:30000]
+    answer, model = await generate_text(f"Create exactly {count} study flashcards from this material. Return plain text pairs: Q: question then A: answer.\n\n{source[:30000]}")
+    cards = []
+    question = None
+    for line in answer.splitlines():
+        line = line.strip()
+        if line.lower().startswith("q:"):
+            question = line[2:].strip()
+        elif line.lower().startswith("a:") and question:
+            cards.append((question, line[2:].strip()))
+            question = None
+    if not cards:
+        raise HTTPException(502, "AI did not return valid flashcards. Try again.")
+    with connect() as db:
+        for q, a in cards[:count]:
+            db.execute("INSERT INTO flashcards(question,answer,created_at) VALUES(?,?,?)", (q, a, now_iso()))
+    return {"cards": [{"question": q, "answer": a} for q, a in cards[:count]], "model": model}
+
+
+def safe_calculate(expression: str) -> float | int:
+    operations = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod}
+    def evaluate(node: ast.AST) -> float | int:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in operations:
+            right = evaluate(node.right)
+            if isinstance(node.op, ast.Pow) and abs(right) > 12:
+                raise ValueError("Exponent too large")
+            return operations[type(node.op)](evaluate(node.left), right)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = evaluate(node.operand)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        raise ValueError("Only basic arithmetic is allowed")
+    result = evaluate(ast.parse(expression, mode="eval").body)
+    if not math.isfinite(float(result)) or abs(float(result)) > 1e50:
+        raise ValueError("Result too large")
+    return result
+
+
+@app.post("/api/agent/run")
+async def run_agent(data: AgentRequest) -> dict[str, Any]:
+    """Small, read-only tool runner. It cannot access shell, files or arbitrary URLs."""
+    q = data.goal.lower()
+    steps: list[dict[str, Any]] = []
+    if any(word in q for word in ("calculate", "what is", "compute")):
+        import re
+        match = re.search(r"(-?\d+(?:\.\d+)?(?:\s*[+*/%^-]\s*-?\d+(?:\.\d+)?)+)", data.goal)
+        if match:
+            try:
+                steps.append({"tool": "calculator", "result": safe_calculate(match.group(1).replace("^", "**"))})
+            except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
+                steps.append({"tool": "calculator", "error": "That expression is not supported."})
+    if any(word in q for word in ("progress", "dashboard", "study status")):
+        tasks = rows("SELECT title,completed FROM tasks")
+        subjects, notes = rows("SELECT name FROM subjects"), rows("SELECT id FROM notes")
+        steps.append({"tool": "study_dashboard", "result": {"subjects": len(subjects), "notes": len(notes), "tasks": len(tasks), "completed": sum(1 for task in tasks if task["completed"])}})
+    if not steps:
+        steps.append({"tool": "help", "result": "Available read-only tools: calculator and study dashboard. No files, shell commands, purchases or external actions are permitted."})
+    return {"goal": data.goal, "steps": steps[:data.max_steps], "mode": "read-only"}
