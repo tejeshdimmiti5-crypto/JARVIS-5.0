@@ -116,7 +116,7 @@ async def root() -> dict[str, str]:
 @app.get("/api/status")
 async def status() -> dict[str, Any]:
     provider = selected_engine()
-    return {"service": "JARVIS 5.0", "ai_engine": provider, "ai_available": provider in {"gemini", "ollama"},
+    return {"service": "JARVIS 5.0", "ai_engine": provider, "ai_configured": provider in {"gemini", "ollama"},
             "model": settings.gemini_model if provider == "gemini" else settings.ollama_model if provider == "ollama" else "offline",
             "storage": "local SQLite", "features": ["chat", "history", "notes", "subjects", "tasks", "pdf", "flashcards", "agent"]}
 
