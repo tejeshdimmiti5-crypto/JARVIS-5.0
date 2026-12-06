@@ -154,11 +154,11 @@ function App() {
       <button className="new-chat" onClick={() => { setTab("chat"); setQuestion(""); }}><Plus size={17}/> New conversation</button>
       <div className="nav-label">COMMAND CENTER</div>
       {NAV.map(([id, label, Icon]) => <button key={id} className={`nav-item ${tab === id ? "active" : ""}`} onClick={() => { setTab(id); setMobileNav(false); }}><Icon size={18}/><span>{label}</span>{id === "planner" && pending > 0 && <i>{pending}</i>}</button>)}
-      <div className="sidebar-bottom"><div className="connection"><span className={system?.ai_available ? "dot online" : "dot"}/><div><b>{system?.ai_available ? "AI PROVIDER READY" : "LOCAL STANDBY"}</b><small>{system?.ai_engine || "Checking connection"}</small></div></div><div className="version">JARVIS CORE · VERSION 5.0.0</div></div>
+      <div className="sidebar-bottom"><div className="connection"><span className={system?.ai_configured ? "dot online" : "dot"}/><div><b>{system?.ai_available ? "AI PROVIDER SELECTED" : "LOCAL STANDBY"}</b><small>{system?.ai_engine || "Checking connection"}</small></div></div><div className="version">JARVIS CORE · VERSION 5.0.0</div></div>
     </aside>
     {mobileNav && <button className="scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)}/>}
     <main className="main-area">
-      <header className="topbar"><button className="menu-button" onClick={() => setMobileNav(true)}><Command/></button><div><div className="eyebrow">PERSONAL AI COMMAND CENTER</div><h1>{pageTitle}</h1></div><div className="top-actions"><span className={`system-pill ${system?.ai_available ? "good" : ""}`}><Activity size={14}/>{system?.ai_available ? "SYSTEM ONLINE" : "STANDBY"}</span><button className={`icon-button ${speak ? "selected" : ""}`} title="Toggle spoken replies" onClick={() => setSpeak(v => !v)}>{speak ? <Volume2 size={18}/> : <VolumeX size={18}/>}</button></div></header>
+      <header className="topbar"><button className="menu-button" onClick={() => setMobileNav(true)}><Command/></button><div><div className="eyebrow">PERSONAL AI COMMAND CENTER</div><h1>{pageTitle}</h1></div><div className="top-actions"><span className={`system-pill ${system?.ai_available ? "good" : ""}`}><Activity size={14}/>{system?.ai_available ? "AI CONFIGURED" : "STANDBY"}</span><button className={`icon-button ${speak ? "selected" : ""}`} title="Toggle spoken replies" onClick={() => setSpeak(v => !v)}>{speak ? <Volume2 size={18}/> : <VolumeX size={18}/>}</button></div></header>
       <section className="telemetry">{metrics.map(([label, value]) => <div key={label}><small>{label}</small><b>{value}</b></div>)}</section>
       {status && <div className="toast">{status}<button onClick={() => setStatus("")}><X size={15}/></button></div>}
 
