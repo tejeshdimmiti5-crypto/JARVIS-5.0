@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from contextlib import asynccontextmanager
 import json
 import logging
 import math
@@ -28,7 +29,7 @@ DB_PATH = DATA_DIR / "jarvis.db"
 MAX_PDF_BYTES = 15 * 1024 * 1024
 MAX_PDF_CHARS = 120_000
 
-app = FastAPI(title=settings.app_name, version=settings.api_version, description="Personal AI assistant API — JARVIS 5.0.")
+@asynccontextmanager\nasync def lifespan(_: FastAPI):\n    init_db()\n    yield\n\n\napp = FastAPI(title=settings.app_name, version=settings.api_version, description="Personal AI assistant API — JARVIS 5.0.", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins), allow_credentials=False,
                    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type"])
 app.include_router(health_router, prefix="/api")
