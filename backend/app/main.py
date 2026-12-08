@@ -59,10 +59,13 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS subjects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, code TEXT NOT NULL DEFAULT '', daily_minutes INTEGER NOT NULL DEFAULT 60, exam_date TEXT);
         CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', task_date TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30, completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL, review_count INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL, text TEXT NOT NULL, pages INTEGER NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS study_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(flashcards)").fetchall()}
+        if "review_count" not in columns:
+            db.execute("ALTER TABLE flashcards ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0")
 
 
 def now_iso() -> str:
