@@ -297,6 +297,8 @@ async def extract_pdf(file: UploadFile = File(...)) -> dict[str, Any]:
         reader = PdfReader(BytesIO(content), strict=True)
         if reader.is_encrypted:
             raise HTTPException(400, "Password-protected PDFs are not supported.")
+        if len(reader.pages) > 200:
+            raise HTTPException(413, "PDF must contain 200 pages or fewer.")
         page_text = []
         for index, page in enumerate(reader.pages[:200], start=1):
             text = (page.extract_text() or "").strip()
