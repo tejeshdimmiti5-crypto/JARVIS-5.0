@@ -32,7 +32,8 @@ def test_subject_and_task():
     task = client.post("/api/tasks", json={"title": "Revise RSA", "subject": "Cryptography", "minutes": 30})
     assert task.status_code == 200
     task_id = task.json()["id"]
-    assert client.patch(f"/api/tasks/{task_id}", json={"completed": True}).json()["completed"] == 1
+    assert client.get("/api/study/tasks").status_code == 200
+    assert client.patch(f"/api/study/tasks/{task_id}", json={"completed": True}).json()["completed"] == 1
     assert client.delete(f"/api/tasks/{task_id}").json()["success"] is True
     plan = client.post("/api/study/plan?days=7")
     assert plan.status_code == 200
