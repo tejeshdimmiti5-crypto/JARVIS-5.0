@@ -144,3 +144,19 @@ async def semantic_search(
 
 def vector_store_status() -> str:
     return "qdrant" if _client is not None else "not_configured"
+
+
+def delete_document_vectors(document_id: str) -> bool:
+    """Delete semantic chunks for one document without affecting other documents."""
+    if _client is None or not _client.collection_exists(QDRANT_COLLECTION):
+        return False
+    selector = models.FilterSelector(
+        filter=models.Filter(
+            must=[models.FieldCondition(
+                key="document_id",
+                match=models.MatchValue(value=document_id),
+            )]
+        )
+    )
+    _client.delete(collection_name=QDRANT_COLLECTION, points_selector=selector, wait=True)
+    return True
