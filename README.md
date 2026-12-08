@@ -7,6 +7,8 @@ JARVIS 5.0 is a React + FastAPI personal AI command center. It keeps the JARVIS 
 - **AI chat:** Gemini API or local Ollama, with an explicit offline fallback.
 - **Specialist routing:** study, PDF, quiz, planner, coding, tools and general agents.
 - **Conversation history:** SQLite-backed chat history and new-conversation reset.
+- **Dedicated Quiz Me workspace:** Generate five exam-style MCQs with four options, answers and explanations; optionally ground questions in an uploaded PDF.
+- **Voice commands:** Navigate to chat, PDF study, notes, quizzes, planner, flashcards, Agent Mode and progress using spoken commands; request a daily briefing.
 - **Voice:** browser speech recognition and optional speech synthesis.
 - **PDF study / RAG:** text extraction, page-aware overlapping chunks, lexical retrieval by default, optional Gemini embeddings + Qdrant semantic retrieval, document search, page-grounded chat and deletion.
 - **Authentication:** email/password registration and login, Argon2 password hashing, expiring JWT bearer tokens, and isolated SQLite workspaces per account.
