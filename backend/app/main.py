@@ -329,7 +329,14 @@ async def extract_pdf(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(422, "No selectable text was found. Scanned-image PDFs need OCR, which is not included yet.")
     document_id = str(uuid.uuid4())
     execute("INSERT INTO documents(id,filename,text,pages,created_at) VALUES(?,?,?,?,?)", (document_id, Path(file.filename).name[:200], extracted, len(reader.pages), now_iso()))
-    return {"document_id": document_id, "filename": Path(file.filename).name, "pages": len(reader.pages), "characters": len(extracted), "text": extracted}
+    chunks = chunk_document(extracted)
+    indexed = 0
+    try:
+        indexed = await index_chunks(document_id, [{"page": item.page, "text": item.text} for item in chunks])
+    except Exception as exc:
+        logger.info("Semantic indexing unavailable; lexical RAG remains active: %s", type(exc).__name__)
+    return {"document_id": document_id, "filename": Path(file.filename).name, "pages": len(reader.pages),
+            "characters": len(extracted), "chunks": len(chunks), "semantic_chunks": indexed, "text": extracted}
 
 
 @app.delete("/api/pdf/{document_id}")
@@ -338,6 +345,10 @@ async def delete_document(document_id: str) -> dict[str, bool]:
         cur = db.execute("DELETE FROM documents WHERE id=?", (document_id,))
         if not cur.rowcount:
             raise HTTPException(404, "Document not found")
+    try:
+        delete_document_vectors(document_id)
+    except Exception as exc:
+        logger.info("Could not clean optional document vectors: %s", type(exc).__name__)
     return {"success": True}
 
 
