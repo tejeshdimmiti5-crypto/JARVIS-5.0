@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-import ast
 from contextlib import asynccontextmanager
 import logging
-import math
-import operator
 import sqlite3
 import uuid
-import shutil
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -503,27 +499,6 @@ async def generate_flashcards(topic: str = "General study", count: int = 10, doc
         for q, a in cards[:count]:
             db.execute("INSERT INTO flashcards(question,answer,created_at) VALUES(?,?,?)", (q, a, now_iso()))
     return {"cards": [{"question": q, "answer": a} for q, a in cards[:count]], "model": model}
-
-
-def safe_calculate(expression: str) -> float | int:
-    operations = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod}
-    def evaluate(node: ast.AST) -> float | int:
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-            return node.value
-        if isinstance(node, ast.BinOp) and type(node.op) in operations:
-            right = evaluate(node.right)
-            if isinstance(node.op, ast.Pow) and abs(right) > 12:
-                raise ValueError("Exponent too large")
-            return operations[type(node.op)](evaluate(node.left), right)
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-            value = evaluate(node.operand)
-            return value if isinstance(node.op, ast.UAdd) else -value
-        raise ValueError("Only basic arithmetic is allowed")
-    result = evaluate(ast.parse(expression, mode="eval").body)
-    if not math.isfinite(float(result)) or abs(float(result)) > 1e50:
-        raise ValueError("Result too large")
-    return result
-
 
 
 @app.get("/api/tools")
