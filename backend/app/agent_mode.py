@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -112,7 +113,7 @@ async def run_agent_goal(goal: str, context: dict[str, Any], max_steps: int = MA
             f"TOOLS: {json.dumps(catalog, ensure_ascii=False)}\nGOAL: {goal[:4000]}"
         )
         try:
-            planned_text, planner = await generate_text(prompt)
+            planned_text, planner = await asyncio.wait_for(generate_text(prompt), timeout=15.0)
             plan = parse_agent_plan(planned_text, limit)
         except Exception:
             plan, planner = [], "deterministic"
