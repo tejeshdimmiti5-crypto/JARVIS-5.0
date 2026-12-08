@@ -275,6 +275,7 @@ def make_prompt(req: ChatRequest, history: list[dict[str, Any]], document_text: 
             f"USER QUESTION:\n{req.question.strip()}")
 
 
+@app.post("/api/pdf/study")
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict[str, Any]:
     doc_text = req.context
@@ -376,6 +377,7 @@ async def delete_subject(subject_id: int) -> dict[str, bool]:
     return {"success": True}
 
 
+@app.get("/api/study/tasks")
 @app.get("/api/tasks")
 async def list_tasks() -> list[dict[str, Any]]:
     return rows("SELECT * FROM tasks ORDER BY completed,task_date,id")
@@ -387,6 +389,7 @@ async def create_task(data: TaskInput) -> dict[str, Any]:
     return next(iter(rows("SELECT * FROM tasks WHERE id=?", (task_id,))), {})
 
 
+@app.patch("/api/study/tasks/{task_id}")
 @app.patch("/api/tasks/{task_id}")
 async def complete_task(task_id: int, data: TaskPatch) -> dict[str, Any]:
     with connect() as db:
