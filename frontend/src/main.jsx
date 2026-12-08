@@ -11,7 +11,7 @@ import "./styles.css";
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const NAV = [
   ["chat", "JARVIS Chat", MessageSquare], ["pdf", "PDF Study", FileText],
-  ["notes", "My Notes", BookOpen], ["planner", "Study Planner", CalendarDays],
+  ["notes", "My Notes", BookOpen], ["quiz", "Quiz Me", Brain], ["planner", "Study Planner", CalendarDays],
   ["flashcards", "Flashcards", Layers3], ["agent", "Agent Mode", Bot], ["progress", "System Status", Gauge]
 ];
 const request = async (path, options = {}) => {
@@ -31,6 +31,8 @@ function App() {
   const [system, setSystem] = useState(null);
   const [messages, setMessages] = useState([]);
   const [question, setQuestion] = useState("");
+  const [quizTopic, setQuizTopic] = useState("General study");
+  const [quizResult, setQuizResult] = useState("");
   const [busy, setBusy] = useState(false);
   const [task, setTask] = useState("answer");
   const [speak, setSpeak] = useState(false);
@@ -134,6 +136,24 @@ function App() {
     } catch (error) { setMessages(old => [...old, { role: "ai", text: "I couldn't complete that request: " + error.message }]); }
     finally { setBusy(false); refresh(); }
   }
+  async function generateQuiz() {
+    const topic = quizTopic.trim();
+    if (!topic) { setStatus("Enter a topic for your quiz."); return; }
+    setBusy(true); setQuizResult("");
+    try {
+      const prompt = doc?.document_id
+        ? "Create exactly five exam-style multiple-choice questions from the uploaded PDF about: " + topic + ". Include four options, the correct answer and a short explanation for each."
+        : "Create exactly five exam-style multiple-choice questions about: " + topic + ". Include four options, the correct answer and a short explanation for each.";
+      const result = await request("/api/chat", { ...json("POST", { question: prompt, task: "quiz", document_id: doc?.document_id || null }) });
+      setQuizResult(result.answer || "JARVIS returned an empty quiz.");
+      if (!result.used_ai) setStatus("AI provider is unavailable. Configure Gemini or start Ollama to generate a real quiz.");
+      else setStatus("Your five-question quiz is ready.");
+      if (speak && "speechSynthesis" in window) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(result.answer)); }
+      await refresh();
+    } catch (error) { setStatus("Quiz generation failed: " + error.message); }
+    finally { setBusy(false); }
+  }
+
   async function uploadPdf(file) {
     if (!file) return;
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) { setStatus("Choose a PDF file."); return; }
@@ -284,6 +304,14 @@ function App() {
           ["Coding help","Help me debug or understand a programming problem."]
         ].map(([title, text]) => <button key={title} onClick={() => ask(text)}><Sparkles size={16}/><b>{title}</b><span>{text}</span></button>)}</div> : <div className="messages">{messages.map((m, i) => <article key={i} className={`message ${m.role}`}><div className="avatar">{m.role === "ai" ? <Sparkles size={17}/> : "YOU"}</div><div className="message-content"><div className="message-label">{m.role === "ai" ? "JARVIS" : "YOU"}{m.model && <small>{m.model}</small>}{m.offline && <small>OFFLINE MODE</small>}</div><div className="message-text">{m.text}</div>{m.sources?.length > 0 && <small className="source-line">Source: {m.sources.map(s => s.filename).join(", ")}</small>}</div></article>)}{busy && <div className="thinking"><LoaderCircle className="spin" size={17}/> JARVIS is thinking…</div>}<div ref={bottomRef}/></div>}
         <div className="composer-wrap"><div className="mode-row"><span>RESPONSE MODE</span><select value={task} onChange={e => setTask(e.target.value)}><option value="answer">Answer</option><option value="summary">Exam summary</option><option value="notes">Revision notes</option><option value="quiz">5-question quiz</option><option value="flashcards">Flashcards</option></select>{doc && <span className="attached"><FileText size={13}/>{pdfName}<button onClick={removeDocument} title="Remove saved PDF"><X size={13}/></button></span>}</div><div className="composer"><textarea value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } }} placeholder="Message JARVIS… (Enter to send, Shift+Enter for new line)" rows={2}/><div className="composer-actions"><button className={`icon-button ${listening ? "selected" : ""}`} title="Voice input" onClick={voiceInput}>{listening ? <MicOff size={18}/> : <Mic size={18}/>}</button><button className="send-button" disabled={busy || !question.trim()} onClick={() => ask()}><Send size={17}/> Send</button></div></div><div className="composer-foot"><span><Zap size={12}/> AI responses require Gemini or Ollama</span><span>JARVIS 5.0 · Private local storage</span></div></div>
+      </section>}
+
+      {tab === "quiz" && <section className="workspace">
+        <div className="page-intro"><span className="section-kicker">ACTIVE RECALL · EXAM PRACTICE</span><h2>Quiz Me</h2><p>Generate five multiple-choice questions with answers and explanations. Attach a PDF in PDF Study to make the quiz document-focused.</p></div>
+        <div className="panel quiz-panel"><h3><Brain size={18}/> Build your quiz</h3><label htmlFor="quiz-topic">Topic or subject</label><input id="quiz-topic" value={quizTopic} onChange={e => setQuizTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !busy) generateQuiz(); }} placeholder="e.g. RSA, Natural Language Processing, Machine Learning"/>
+          {doc && <p className="muted">Source PDF attached: {pdfName}. Questions will be grounded in this document.</p>}
+          <button className="primary-button" disabled={busy || !quizTopic.trim()} onClick={generateQuiz}><Brain size={16}/>{busy ? "Generating quiz…" : "Generate 5 questions"}</button></div>
+        {quizResult ? <div className="panel result-panel"><div className="result-heading"><CheckCircle2 size={18}/> Your quiz is ready <span>5 QUESTIONS</span></div><pre>{quizResult}</pre><button className="secondary-button" onClick={generateQuiz} disabled={busy}><RefreshCw size={15}/> Generate another quiz</button></div> : <div className="empty-state"><Brain size={24}/><p>Your generated questions and explanations will appear here.</p></div>}
       </section>}
 
       {tab === "pdf" && <section className="workspace"><div className="page-intro"><span className="section-kicker">DOCUMENT INTELLIGENCE</span><h2>Study with your PDFs</h2><p>Upload a text-based PDF, then ask questions grounded in its extracted content.</p></div><div className="panel upload-panel"><div className="upload-icon"><FileText size={28}/></div><h3>{doc ? pdfName : "Upload your study material"}</h3><p>PDF only · maximum 15 MB · up to 200 pages. Scanned-image PDFs need OCR and are not supported yet.</p><input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={e => uploadPdf(e.target.files?.[0])}/><button className="primary-button" onClick={() => fileRef.current?.click()} disabled={busy}><FolderOpen size={17}/> {doc ? "Choose another PDF" : "Select PDF"}</button>{doc && <div className="document-stats"><span>{doc.pages} pages</span><span>{doc.characters.toLocaleString()} extracted characters</span><span className="success"><CheckCircle2 size={14}/> Ready for questions</span></div>}</div>{doc && <div className="panel pdf-actions"><div className="section-row"><h3>Ask your document</h3><button className="secondary-button" onClick={removeDocument}><Trash2 size={14}/> Remove PDF</button></div><p>JARVIS will use the extracted PDF text as its primary source.</p><div className="quick-questions">{["Summarize this PDF unit by unit","List the important exam questions","Explain the hardest topics simply","Create a 10-question quiz from this PDF"].map(q => <button key={q} onClick={() => { setTab("chat"); ask(q, q.includes("quiz") ? "quiz" : q.includes("Summarize") ? "summary" : "answer"); }}>{q}<span>→</span></button>)}</div></div>}</section>}
