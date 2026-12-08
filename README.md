@@ -7,11 +7,13 @@ A personal AI command center built from a clean FastAPI + React foundation, reus
 - **AI chat:** Gemini API or a local Ollama model, selectable through environment variables.
 - **Conversation history:** recent user/assistant messages stored in a local SQLite database.
 - **Voice:** browser speech recognition for input and optional browser speech synthesis for replies (browser support varies).
-- **PDF Study:** extract text from text-based PDFs (15 MB maximum, up to 200 pages), ask questions grounded in the uploaded document, and delete uploaded documents when finished.
+- **PDF Study / RAG:** page-aware overlapping chunks, lexical retrieval by default, optional Gemini embeddings + Qdrant semantic retrieval, page-grounded answers, document search and deletion.
 - **Notes:** create, edit and delete saved revision notes.
-- **Study Planner:** manage subjects, exam dates and study tasks; generate a simple 7-day subject rotation.
-- **Flashcards:** generate cards from a topic or the currently uploaded PDF and review saved cards.
-- **Agent Mode:** a small, read-only allowlist (calculator and study dashboard). It cannot execute shell commands, write files, or browse arbitrary URLs.
+- **Study Planner:** manage subjects, exam dates and tasks; generate an exam-urgency and workload-weighted 7-day plan; save daily study preferences and a focus subject.
+- **Flashcards:** generate cards from a topic or uploaded PDF, track review counts, and delete cards.
+- **Agent Mode and tools:** bounded read-only planning with an allowlist for study summaries, progress, dashboard, daily briefing, focus recommendations, weekly review, notes, time and safe calculator. It cannot execute shell commands, write files, or browse arbitrary URLs.
+- **Analytics:** log study sessions, view a seven-day activity history, active days, streaks and task completion.
+- **Specialist routing:** study, PDF, quiz, planner, coding, tools and general-purpose response strategies.
 - **Responsive command center:** desktop and mobile layouts.
 
 ## Architecture
@@ -139,8 +141,9 @@ Gemini is usually easier to run on a low-resource laptop; local model performanc
 - PDF extraction reads selectable text; scanned image PDFs need OCR, which is not included.
 - PDF processing is capped at 15 MB and 200 pages; extracted context is capped to a safe size.
 - Browser voice features depend on Chrome/Edge and browser microphone permissions.
-- The planner creates a simple subject rotation, not an optimized calendar with availability constraints.
+- The planner weights exam urgency and requested workload; it is not a full calendar optimizer with availability constraints.
 - Flashcard generation requires a working AI provider.
+- Semantic PDF retrieval is optional and requires Gemini embeddings plus Qdrant Cloud configuration. Without those settings, page-aware lexical retrieval remains available.
 - Agent Mode is deliberately restricted and does not autonomously use the shell, filesystem, network, email or external services.
 - SQLite is suitable for local use. A hosted multi-user deployment needs a persistent managed database and authentication.
 
@@ -150,4 +153,4 @@ GitHub Actions runs backend tests and a frontend production build for pushes and
 
 ## Credits and migration
 
-JARVIS 5.0 adapts ideas from the previous JARVIS 4.0 assistant: provider selection, study-first prompts, document workflows and the command-center visual direction. The old repository remains separate and unchanged.
+JARVIS 5.0 now ports and adapts the JARVIS 4.0 specialist agents, read-only Agent Mode, safe tool registry, page-aware RAG, optional Gemini/Qdrant vector store, weighted planner and study analytics. The React command center remains the 5.0 implementation. The JARVIS 4.0 repository remains separate and unchanged. Authentication and per-user data isolation from the 4.0 SQLAlchemy backend are not yet migrated; this remains a local single-user app and must not be exposed publicly.
