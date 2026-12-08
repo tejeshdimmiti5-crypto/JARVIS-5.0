@@ -113,3 +113,26 @@ def test_study_preferences():
     assert saved.json()["daily_minutes"] == 150
     assert saved.json()["focus_subject"] == "Cryptography"
     assert client.patch("/api/preferences", json={"daily_minutes": 5}).status_code == 400
+
+
+def test_auth_accounts_are_isolated():
+    import uuid
+    suffix = uuid.uuid4().hex[:10]
+    email_one = f"one-{suffix}@example.test"
+    email_two = f"two-{suffix}@example.test"
+    password = "SecureTestPass123!"
+    first = client.post("/api/auth/register", json={"email": email_one, "password": password})
+    assert first.status_code == 200
+    token_one = first.json()["access_token"]
+    note = client.post("/api/notes", headers={"Authorization": f"Bearer {token_one}"},
+                       json={"title": "Private account note", "content": "Only account one"})
+    assert note.status_code == 200
+    second = client.post("/api/auth/register", json={"email": email_two, "password": password})
+    assert second.status_code == 200
+    token_two = second.json()["access_token"]
+    other_notes = client.get("/api/notes", headers={"Authorization": f"Bearer {token_two}"})
+    assert other_notes.status_code == 200
+    assert all(item["title"] != "Private account note" for item in other_notes.json())
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token_one}"}).json()["email"] == email_one
+    assert client.post("/api/auth/login", json={"email": email_one, "password": password}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": email_one, "password": "wrongpass"}).status_code == 401
