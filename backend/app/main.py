@@ -7,16 +7,20 @@ import math
 import operator
 import sqlite3
 import uuid
+import shutil
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from .config import BACKEND_DIR, settings
+from .auth import create_token, decode_token, hash_password, verify_password
 from .engine import generate_text, selected_engine
 from .health import router as health_router
 from .agents import route_agent
@@ -31,23 +35,77 @@ logger = logging.getLogger("jarvis")
 DATA_DIR = BACKEND_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "jarvis.db"
+AUTH_DB_PATH = DATA_DIR / "auth.sqlite3"
+ACTIVE_USER_DB: ContextVar[str] = ContextVar("jarvis_active_user_db", default="local")
 MAX_PDF_BYTES = 15 * 1024 * 1024
 MAX_PDF_CHARS = 120_000
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    init_auth_db()
     init_db()
     yield
 
 
 app = FastAPI(title=settings.app_name, version=settings.api_version, description="Personal AI assistant API — JARVIS 5.0.", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins), allow_credentials=False,
-                   allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization"])
 app.include_router(health_router, prefix="/api")
 
 
+@app.middleware("http")
+async def user_database_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in {"/", "/api/health", "/api/health/ready", "/api/auth/register", "/api/auth/login", "/docs", "/openapi.json"}:
+        return await call_next(request)
+    header = request.headers.get("Authorization", "")
+    token_value = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if token_value:
+        try:
+            payload = decode_token(token_value)
+            user_id = str(int(payload["sub"]))
+        except Exception:
+            return JSONResponse(status_code=401, content={"detail": "Invalid or expired access token."})
+        context_token = ACTIVE_USER_DB.set(user_id)
+    else:
+        if settings.environment == "production":
+            return JSONResponse(status_code=401, content={"detail": "Sign in is required."})
+        context_token = ACTIVE_USER_DB.set("local")
+    try:
+        return await call_next(request)
+    finally:
+        ACTIVE_USER_DB.reset(context_token)
+
+
+def init_auth_db() -> None:
+    with sqlite3.connect(AUTH_DB_PATH) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+
+def ensure_user_database(user_id: int, migrate_local: bool = False) -> None:
+    target = DATA_DIR / f"user_{user_id}.db"
+    if not target.exists():
+        if migrate_local and DB_PATH.exists():
+            with sqlite3.connect(DB_PATH) as source, sqlite3.connect(target) as destination:
+                source.backup(destination)
+    context_token = ACTIVE_USER_DB.set(str(user_id))
+    try:
+        init_db()
+    finally:
+        ACTIVE_USER_DB.reset(context_token)
+
+
 def connect() -> sqlite3.Connection:
-    db = sqlite3.connect(DB_PATH, timeout=10)
+    active_user = ACTIVE_USER_DB.get()
+    db_path = DB_PATH if active_user == "local" else DATA_DIR / f"user_{int(active_user)}.db"
+    db = sqlite3.connect(db_path, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db
@@ -85,6 +143,11 @@ def execute(sql: str, args: tuple = ()) -> int:
         return int(cur.lastrowid or 0)
 
 
+class AuthInput(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=12000)
     task: str = Field(default="answer", pattern="^(answer|summary|notes|quiz|flashcards)$")
@@ -118,6 +181,56 @@ class TaskPatch(BaseModel):
 class AgentRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=3000)
     max_steps: int = Field(default=3, ge=1, le=4)
+
+
+@app.post("/api/auth/register")
+async def register(data: AuthInput) -> dict[str, Any]:
+    email = data.email.strip().lower()
+    if "@" not in email or email.startswith("@") or email.endswith("@"):
+        raise HTTPException(400, "Enter a valid email address.")
+    init_auth_db()
+    with sqlite3.connect(AUTH_DB_PATH) as db:
+        count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        try:
+            cur = db.execute("INSERT INTO users(email,password_hash,created_at) VALUES(?,?,?)",
+                             (email, hash_password(data.password), now_iso()))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "An account with this email already exists.") from exc
+        user_id = int(cur.lastrowid)
+    ensure_user_database(user_id, migrate_local=(count == 0))
+    return {"access_token": create_token(user_id, email), "token_type": "bearer",
+            "user": {"id": user_id, "email": email}}
+
+
+@app.post("/api/auth/login")
+async def login(data: AuthInput) -> dict[str, Any]:
+    email = data.email.strip().lower()
+    init_auth_db()
+    with sqlite3.connect(AUTH_DB_PATH) as db:
+        row = db.execute("SELECT id,email,password_hash FROM users WHERE email=? COLLATE NOCASE", (email,)).fetchone()
+    if not row or not verify_password(data.password, row[2]):
+        raise HTTPException(401, "Email or password is incorrect.")
+    ensure_user_database(int(row[0]))
+    return {"access_token": create_token(int(row[0]), row[1]), "token_type": "bearer",
+            "user": {"id": int(row[0]), "email": row[1]}}
+
+
+@app.get("/api/auth/me")
+async def current_account(request: Request) -> dict[str, Any]:
+    header = request.headers.get("Authorization", "")
+    token_value = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not token_value:
+        raise HTTPException(401, "Sign in is required.")
+    try:
+        payload = decode_token(token_value)
+        user_id = int(payload["sub"])
+    except Exception as exc:
+        raise HTTPException(401, "Invalid or expired access token.") from exc
+    with sqlite3.connect(AUTH_DB_PATH) as db:
+        row = db.execute("SELECT id,email,created_at FROM users WHERE id=?", (user_id,)).fetchone()
+    if not row:
+        raise HTTPException(401, "Account no longer exists.")
+    return {"id": int(row[0]), "email": row[1], "created_at": row[2]}
 
 
 @app.get("/")
