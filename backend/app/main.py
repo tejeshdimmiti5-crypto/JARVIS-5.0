@@ -284,7 +284,11 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         if not doc:
             raise HTTPException(404, "Document not found. Upload it again.")
         chunks = chunk_document(doc["text"])
-        semantic_matches = await semantic_search(req.question, document_id=req.document_id, top_k=6)
+        try:
+            semantic_matches = await semantic_search(req.question, document_id=req.document_id, top_k=6)
+        except Exception as exc:
+            logger.info("Semantic search unavailable; using lexical RAG: %s", type(exc).__name__)
+            semantic_matches = []
         if semantic_matches:
             matches = [type(chunks[0])(page=item["page"], text=item["text"]) for item in semantic_matches] if chunks else []
         else:
@@ -635,7 +639,11 @@ async def search_document(document_id: str, q: str, top_k: int = 5) -> dict[str,
     doc = next(iter(rows("SELECT text,filename FROM documents WHERE id=?", (document_id,))), None)
     if not doc:
         raise HTTPException(404, "Document not found")
-    matches = await semantic_search(q, document_id=document_id, top_k=max(1, min(top_k, 10)))
+    try:
+        matches = await semantic_search(q, document_id=document_id, top_k=max(1, min(top_k, 10)))
+    except Exception as exc:
+        logger.info("Semantic document search unavailable; using lexical RAG: %s", type(exc).__name__)
+        matches = []
     if not matches:
         matches = [{"page": item.page, "text": item.text} for item in lexical_retrieve(q, chunk_document(doc["text"]), top_k=max(1, min(top_k, 10)))]
     return {"document_id": document_id, "filename": doc["filename"], "results": matches}
