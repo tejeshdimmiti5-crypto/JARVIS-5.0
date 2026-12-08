@@ -317,6 +317,15 @@ async def extract_pdf(file: UploadFile = File(...)) -> dict[str, Any]:
     return {"document_id": document_id, "filename": Path(file.filename).name, "pages": len(reader.pages), "characters": len(extracted), "text": extracted}
 
 
+@app.delete("/api/pdf/{document_id}")
+async def delete_document(document_id: str) -> dict[str, bool]:
+    with connect() as db:
+        cur = db.execute("DELETE FROM documents WHERE id=?", (document_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Document not found")
+    return {"success": True}
+
+
 @app.get("/api/flashcards")
 async def list_flashcards() -> list[dict[str, Any]]:
     return rows("SELECT * FROM flashcards ORDER BY id DESC LIMIT 200")
