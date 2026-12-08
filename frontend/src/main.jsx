@@ -15,7 +15,10 @@ const NAV = [
   ["flashcards", "Flashcards", Layers3], ["agent", "Agent Mode", Bot], ["progress", "System Status", Gauge]
 ];
 const request = async (path, options = {}) => {
-  const response = await fetch(API + path, options);
+  const headers = new Headers(options.headers || {});
+  const token = window.localStorage.getItem("jarvis_access_token");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(API + path, { ...options, headers });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
   return data;
@@ -55,6 +58,11 @@ function App() {
   const [preferences, setPreferences] = useState({ daily_minutes: 120, focus_subject: "" });
   const [dailyMinutesDraft, setDailyMinutesDraft] = useState(120);
   const [focusSubjectDraft, setFocusSubjectDraft] = useState("");
+  const [account, setAccount] = useState(null);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authMode, setAuthMode] = useState("login");
+  const [authBusy, setAuthBusy] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
@@ -70,6 +78,11 @@ function App() {
       setNotes(noteRows); setSubjects(subjectRows); setTasks(taskRows); setCards(cardRows); setSystem(statusData);
       setAnalytics(dailyData); setAnalyticsSummary(summaryData); setToolsList(toolRows);
       setPreferences(preferenceData); setDailyMinutesDraft(preferenceData.daily_minutes); setFocusSubjectDraft(preferenceData.focus_subject);
+      const token = window.localStorage.getItem("jarvis_access_token");
+      if (token) {
+        try { setAccount(await request("/api/auth/me")); }
+        catch { window.localStorage.removeItem("jarvis_access_token"); setAccount(null); }
+      } else setAccount(null);
     } catch (error) { setStatus(error.message); }
   };
   useEffect(() => { refresh(); const timer = setInterval(() => request("/api/status").then(setSystem).catch(() => {}), 30000); return () => clearInterval(timer); }, []);
@@ -166,6 +179,27 @@ function App() {
     } catch (error) { setStatus(error.message); }
     finally { setBusy(false); }
   }
+  async function submitAuth() {
+    if (!authEmail.trim() || !authPassword) { setStatus("Enter your email and password."); return; }
+    setAuthBusy(true);
+    try {
+      const result = await request(authMode === "register" ? "/api/auth/register" : "/api/auth/login",
+        json("POST", { email: authEmail, password: authPassword }));
+      window.localStorage.setItem("jarvis_access_token", result.access_token);
+      setAccount(result.user);
+      setAuthPassword("");
+      setStatus(authMode === "register" ? "Account created and signed in." : "Signed in successfully.");
+      await refresh();
+    } catch (error) { setStatus(error.message); }
+    finally { setAuthBusy(false); }
+  }
+  async function signOut() {
+    window.localStorage.removeItem("jarvis_access_token");
+    setAccount(null);
+    setStatus("Signed out. Local workspace remains available in development mode.");
+    await refresh();
+  }
+
   async function savePreferences() {
     try {
       const result = await request("/api/preferences", json("PATCH", {
@@ -262,7 +296,7 @@ function App() {
 
       {tab === "agent" && <section className="workspace"><div className="page-intro"><span className="section-kicker">CONTROLLED AUTOMATION</span><h2>Agent Mode</h2><p>JARVIS can run a small allowlisted set of read-only tools. It cannot run shell commands, modify files or browse arbitrary URLs.</p></div><div className="panel agent-panel"><label>Describe your goal</label><textarea rows={3} value={agentGoal} onChange={e => setAgentGoal(e.target.value)}/><button className="primary-button" disabled={busy} onClick={runAgent}><Bot size={17}/> Run read-only agent</button></div>{agentResult && <div className="panel result-panel"><div className="result-heading"><CheckCircle2 size={18}/> Agent run complete <span>READ ONLY</span></div><pre>{JSON.stringify(agentResult, null, 2)}</pre></div>}<div className="tool-list">{toolsList.map(tool => <div key={tool.name}><Gauge size={17}/><span><b>{tool.name.replaceAll("_", " ")}</b><small>{tool.description}</small></span></div>)}</div></section>}
 
-      {tab === "progress" && <section className="workspace"><div className="page-intro"><span className="section-kicker">SYSTEM OVERVIEW</span><h2>JARVIS status</h2><p>Service health, connected provider and your local study workspace.</p></div><div className="status-grid"><div className="panel status-card"><Activity/><small>AI PROVIDER</small><b>{system?.ai_engine || "Unknown"}</b><span>{system?.ai_configured ? "Configured" : "Not configured"}</span></div><div className="panel status-card"><BookOpen/><small>SAVED NOTES</small><b>{notes.length}</b><span>Stored locally</span></div><div className="panel status-card"><GraduationCap/><small>SUBJECTS</small><b>{subjects.length}</b><span>In your planner</span></div><div className="panel status-card"><CheckCircle2/><small>TASK COMPLETION</small><b>{tasks.length ? Math.round(done / tasks.length * 100) : 0}%</b><span>{done} of {tasks.length} completed</span></div></div><div className="status-grid"><div className="panel status-card"><Activity/><small>STUDY TIME · 7 DAYS</small><b>{analytics.total_minutes || 0} min</b><span>{analytics.current_streak || 0} day streak</span></div><div className="panel status-card"><Layers3/><small>FLASHCARDS</small><b>{cards.length}</b><span>Saved for active recall</span></div><div className="panel status-card"><ListTodo/><small>COMPLETION</small><b>{analyticsSummary.completion_percent || 0}%</b><span>{analyticsSummary.completed_tasks || 0} completed tasks</span></div><div className="panel status-card"><Zap/><small>STUDY EVENTS</small><b>{analyticsSummary.study_minutes || 0} min</b><span>Recorded sessions</span></div></div><div className="panel system-details"><div className="section-row"><h3>Last 7 days · study activity</h3><button className="primary-button" onClick={logStudySession}><Plus size={15}/> Log 25-minute session</button></div><div className="plan-grid">{analytics.days.map(day => <div key={day.date}><small>{day.date.slice(5)}</small><b>{day.minutes} min</b><span>{day.events} sessions</span><div style={{height:6,background:"var(--line)",borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100, day.minutes / Math.max(30, ...analytics.days.map(x => x.minutes)) * 100)}%`,background:"var(--accent)",borderRadius:99}}/></div></div>)}</div></div><div className="panel system-details"><h3>Study preferences</h3><p>Set a daily target and preferred subject. Agent Mode uses your focus subject when recommending what to study.</p><div className="inline-form"><input type="number" min="15" max="720" value={dailyMinutesDraft} onChange={e => setDailyMinutesDraft(e.target.value)} aria-label="Daily study target in minutes"/><input value={focusSubjectDraft} onChange={e => setFocusSubjectDraft(e.target.value)} placeholder="Focus subject (optional)"/><button className="primary-button" onClick={savePreferences}>Save</button></div><small>Current target: {preferences.daily_minutes} minutes per day</small></div><div className="panel system-details"><h3>Runtime details</h3><div><span>Application</span><b>JARVIS 5.0</b></div><div><span>API</span><b>{API}</b></div><div><span>Storage</span><b>Local SQLite database</b></div><div><span>AI model</span><b>{system?.model || "Not available"}</b></div><div><span>PDF support</span><b>Text-based PDFs · 15 MB max</b></div><div><span>Agent permissions</span><b>Read-only allowlist</b></div><button className="secondary-button" onClick={refresh}><RefreshCw size={16}/> Refresh status</button></div></section>}
+      {tab === "progress" && <section className="workspace"><div className="page-intro"><span className="section-kicker">SYSTEM OVERVIEW</span><h2>JARVIS status</h2><p>Service health, connected provider and your local study workspace.</p></div><div className="status-grid"><div className="panel status-card"><Activity/><small>AI PROVIDER</small><b>{system?.ai_engine || "Unknown"}</b><span>{system?.ai_configured ? "Configured" : "Not configured"}</span></div><div className="panel status-card"><BookOpen/><small>SAVED NOTES</small><b>{notes.length}</b><span>Stored locally</span></div><div className="panel status-card"><GraduationCap/><small>SUBJECTS</small><b>{subjects.length}</b><span>In your planner</span></div><div className="panel status-card"><CheckCircle2/><small>TASK COMPLETION</small><b>{tasks.length ? Math.round(done / tasks.length * 100) : 0}%</b><span>{done} of {tasks.length} completed</span></div></div><div className="status-grid"><div className="panel status-card"><Activity/><small>STUDY TIME · 7 DAYS</small><b>{analytics.total_minutes || 0} min</b><span>{analytics.current_streak || 0} day streak</span></div><div className="panel status-card"><Layers3/><small>FLASHCARDS</small><b>{cards.length}</b><span>Saved for active recall</span></div><div className="panel status-card"><ListTodo/><small>COMPLETION</small><b>{analyticsSummary.completion_percent || 0}%</b><span>{analyticsSummary.completed_tasks || 0} completed tasks</span></div><div className="panel status-card"><Zap/><small>STUDY EVENTS</small><b>{analyticsSummary.study_minutes || 0} min</b><span>Recorded sessions</span></div></div><div className="panel system-details"><div className="section-row"><h3>Last 7 days · study activity</h3><button className="primary-button" onClick={logStudySession}><Plus size={15}/> Log 25-minute session</button></div><div className="plan-grid">{analytics.days.map(day => <div key={day.date}><small>{day.date.slice(5)}</small><b>{day.minutes} min</b><span>{day.events} sessions</span><div style={{height:6,background:"var(--line)",borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100, day.minutes / Math.max(30, ...analytics.days.map(x => x.minutes)) * 100)}%`,background:"var(--accent)",borderRadius:99}}/></div></div>)}</div></div><div className="panel system-details"><h3>Account</h3>{account ? <><p>Signed in as <b>{account.email}</b></p><button className="secondary-button" onClick={signOut}>Sign out</button></> : <><p>Create an account or sign in to keep your JARVIS workspace separate from other accounts.</p><div className="inline-form"><input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="Email address"/><input type="password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="Password (8+ characters)"/><button className="primary-button" disabled={authBusy} onClick={submitAuth}>{authBusy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}</button></div><button className="secondary-button" onClick={() => setAuthMode(v => v === "login" ? "register" : "login")}>{authMode === "login" ? "Need an account? Register" : "Already registered? Sign in"}</button></>}</div><div className="panel system-details"><h3>Study preferences</h3><p>Set a daily target and preferred subject. Agent Mode uses your focus subject when recommending what to study.</p><div className="inline-form"><input type="number" min="15" max="720" value={dailyMinutesDraft} onChange={e => setDailyMinutesDraft(e.target.value)} aria-label="Daily study target in minutes"/><input value={focusSubjectDraft} onChange={e => setFocusSubjectDraft(e.target.value)} placeholder="Focus subject (optional)"/><button className="primary-button" onClick={savePreferences}>Save</button></div><small>Current target: {preferences.daily_minutes} minutes per day</small></div><div className="panel system-details"><h3>Runtime details</h3><div><span>Application</span><b>JARVIS 5.0</b></div><div><span>API</span><b>{API}</b></div><div><span>Storage</span><b>Local SQLite database</b></div><div><span>AI model</span><b>{system?.model || "Not available"}</b></div><div><span>PDF support</span><b>Text-based PDFs · 15 MB max</b></div><div><span>Agent permissions</span><b>Read-only allowlist</b></div><button className="secondary-button" onClick={refresh}><RefreshCw size={16}/> Refresh status</button></div></section>}
       <footer className="footer">JARVIS 5.0 <span>Built for learning, focus and everyday productivity.</span><span>AI can make mistakes — verify important information.</span></footer>
     </main>
   </div>;
