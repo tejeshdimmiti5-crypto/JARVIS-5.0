@@ -103,3 +103,13 @@ def test_study_analytics_and_flashcard_review():
     card = next(card for card in client.get("/api/flashcards").json() if card["id"] == card_id)
     assert card["review_count"] == 1
     assert client.delete(f"/api/flashcards/{card_id}").json()["success"] is True
+
+
+def test_study_preferences():
+    initial = client.get("/api/preferences")
+    assert initial.status_code == 200
+    saved = client.patch("/api/preferences", json={"daily_minutes": 150, "focus_subject": "Cryptography"})
+    assert saved.status_code == 200
+    assert saved.json()["daily_minutes"] == 150
+    assert saved.json()["focus_subject"] == "Cryptography"
+    assert client.patch("/api/preferences", json={"daily_minutes": 5}).status_code == 400
