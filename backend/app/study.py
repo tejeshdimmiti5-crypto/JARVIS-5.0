@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import date,datetime,timedelta
+from datetime import date,datetime,timedelta,timezone
 from pydantic import BaseModel,Field
 
 class SubjectInput(BaseModel):
@@ -26,7 +26,7 @@ class PlanResponse(BaseModel):
 def make_plan(data:PlanInput)->PlanResponse:
     days=max(1,min(data.days,30))
     if not data.subjects:
-        return PlanResponse(tasks=[],created_at=datetime.utcnow().isoformat())
+        return PlanResponse(tasks=[],created_at=datetime.now(timezone.utc).isoformat())
 
     today=date.today()
     # Give nearer exams more weight, while still rotating subjects so every
