@@ -125,6 +125,7 @@ async def run_agent_goal(goal: str, context: dict[str, Any], max_steps: int = MA
             "summary": "I couldn't map that goal to a supported read-only tool. Try a daily briefing, focus recommendation, dashboard, progress, weekly review, subjects, notes, time, or calculation.",
             "steps": [],
             "planner": planner,
+            "mode": "read-only",
         }
 
     steps: list[dict[str, Any]] = []
@@ -156,4 +157,4 @@ async def run_agent_goal(goal: str, context: dict[str, Any], max_steps: int = MA
             if successful else "I couldn't complete any planned steps. Check the goal and try again."
         )
     status = "completed" if successful and len(successful) == len(steps) else "partial" if successful else "failed"
-    return {"status": status, "goal": goal, "summary": summary, "steps": steps, "planner": planner}
+    return {"status": status, "goal": goal, "summary": summary, "steps": steps, "planner": planner, "mode": "read-only"}
