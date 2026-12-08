@@ -149,6 +149,9 @@ def test_chat_uses_relevant_pdf_pages(monkeypatch):
         captured["prompt"] = prompt
         return "Grounded test answer.", "mock-model"
     monkeypatch.setattr("app.main.generate_text", fake_generate)
+    async def unavailable_semantic_search(*args, **kwargs):
+        raise RuntimeError("Qdrant is offline")
+    monkeypatch.setattr("app.main.semantic_search", unavailable_semantic_search)
     response = client.post("/api/chat", json={"question": "Explain RSA public and private keys", "document_id": "rag-test-doc"})
     assert response.status_code == 200
     assert "Grounded test answer." == response.json()["answer"]
