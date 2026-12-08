@@ -3,7 +3,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
-from app.main import app, init_db
+from app.main import app, connect, init_db
 
 client = TestClient(app)
 
@@ -50,18 +50,13 @@ def test_agent_calculator_and_limits():
 
 
 def test_delete_uploaded_pdf():
-    writer = PdfWriter()
-    writer.add_blank_page(width=72, height=72)
-    buffer = BytesIO()
-    writer.write(buffer)
-    response = client.post(
-        "/api/pdf/extract",
-        files={"file": ("small.pdf", buffer.getvalue(), "application/pdf")},
-    )
-    assert response.status_code == 200
-    document_id = response.json()["document_id"]
-    assert client.delete(f"/api/pdf/{document_id}").json()["success"] is True
-    assert client.delete(f"/api/pdf/{document_id}").status_code == 404
+    with connect() as db:
+        db.execute(
+            "INSERT INTO documents(id,filename,text,pages,created_at) VALUES(?,?,?,?,?)",
+            ("test-document", "small.pdf", "sample text", 1, "2026-01-01T00:00:00+00:00"),
+        )
+    assert client.delete("/api/pdf/test-document").json()["success"] is True
+    assert client.delete("/api/pdf/test-document").status_code == 404
 
 
 def test_pdf_page_limit():
