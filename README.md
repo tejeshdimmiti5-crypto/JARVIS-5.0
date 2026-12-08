@@ -7,7 +7,7 @@ A personal AI command center built from a clean FastAPI + React foundation, reus
 - **AI chat:** Gemini API or a local Ollama model, selectable through environment variables.
 - **Conversation history:** recent user/assistant messages stored in a local SQLite database.
 - **Voice:** browser speech recognition for input and optional browser speech synthesis for replies (browser support varies).
-- **PDF Study:** extract text from text-based PDFs (15 MB maximum, up to 200 pages) and ask questions grounded in the uploaded document.
+- **PDF Study:** extract text from text-based PDFs (15 MB maximum, up to 200 pages), ask questions grounded in the uploaded document, and delete uploaded documents when finished.
 - **Notes:** create, edit and delete saved revision notes.
 - **Study Planner:** manage subjects, exam dates and study tasks; generate a simple 7-day subject rotation.
 - **Flashcards:** generate cards from a topic or the currently uploaded PDF and review saved cards.
@@ -112,7 +112,7 @@ Gemini is usually easier to run on a low-resource laptop; local model performanc
 | GET | `/api/health/ready` | Provider readiness |
 | GET | `/api/status` | Runtime and feature status |
 | POST | `/api/chat` | AI chat, summaries, notes and quizzes |
-| GET / DELETE | `/api/chat/history` | Read or clear conversation history |
+| GET / DELETE | `/api/chat/history` | Read or clear conversation history (New conversation asks before clearing) |
 | GET / POST | `/api/notes` | List or create notes |
 | PATCH / DELETE | `/api/notes/{id}` | Edit or delete a note |
 | GET / POST | `/api/subjects` | List or create subjects |
@@ -120,7 +120,7 @@ Gemini is usually easier to run on a low-resource laptop; local model performanc
 | GET / POST | `/api/tasks` | List or create tasks |
 | PATCH / DELETE | `/api/tasks/{id}` | Complete or delete a task |
 | POST | `/api/study/plan` | Generate a study plan |
-| POST | `/api/pdf/extract` | Extract text from a PDF |
+| POST | `/api/pdf/extract` | Extract text from a PDF |\n| DELETE | `/api/pdf/{document_id}` | Delete an uploaded PDF and its extracted local text |
 | GET | `/api/flashcards` | List saved flashcards |
 | POST | `/api/flashcards/generate` | Generate flashcards |
 | POST | `/api/agent/run` | Run read-only agent tools |
