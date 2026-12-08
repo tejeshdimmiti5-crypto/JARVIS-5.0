@@ -384,23 +384,115 @@ def safe_calculate(expression: str) -> float | int:
     return result
 
 
+
+@app.get("/api/tools")
+async def tools_catalog() -> list[dict[str, str]]:
+    return list_tools()
+
+
+@app.post("/api/tools/execute")
+async def execute_registered_tool(data: dict[str, Any]) -> dict[str, Any]:
+    name = data.get("name")
+    arguments = data.get("arguments", {})
+    if not isinstance(name, str) or not isinstance(arguments, dict):
+        raise HTTPException(400, "Provide a tool name and an arguments object.")
+    try:
+        return {"tool": name, "result": run_tool(name, arguments)}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/analytics/event")
+async def record_study_event(data: dict[str, Any]) -> dict[str, Any]:
+    event_type = str(data.get("event_type", "study"))[:40]
+    minutes = data.get("minutes", 0)
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or not 0 <= minutes <= 1440:
+        raise HTTPException(400, "minutes must be an integer from 0 to 1440.")
+    event_id = execute("INSERT INTO study_events(event_type,minutes,created_at) VALUES(?,?,?)", (event_type, minutes, now_iso()))
+    return next(iter(rows("SELECT * FROM study_events WHERE id=?", (event_id,))), {})
+
+
+@app.get("/api/analytics/daily")
+async def daily_analytics(days: int = 7) -> dict[str, Any]:
+    days = max(1, min(days, 30))
+    start_day = date.today() - timedelta(days=days - 1)
+    events = rows("SELECT created_at,minutes FROM study_events WHERE created_at>=? ORDER BY created_at", (start_day.isoformat(),))
+    grouped: dict[str, dict[str, int]] = {}
+    for item in events:
+        day = str(item["created_at"])[:10]
+        grouped.setdefault(day, {"minutes": 0, "events": 0})
+        grouped[day]["minutes"] += int(item["minutes"])
+        grouped[day]["events"] += 1
+    result = [{"date": (start_day + timedelta(days=i)).isoformat(),
+               "minutes": grouped.get((start_day + timedelta(days=i)).isoformat(), {}).get("minutes", 0),
+               "events": grouped.get((start_day + timedelta(days=i)).isoformat(), {}).get("events", 0)}
+              for i in range(days)]
+    active = {item["date"] for item in result if item["minutes"] > 0}
+    streak, cursor = 0, date.today()
+    while cursor.isoformat() in active:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return {"days": result, "current_streak": streak, "active_days": len(active),
+            "total_minutes": sum(item["minutes"] for item in result)}
+
+
+@app.get("/api/analytics/summary")
+async def analytics_summary() -> dict[str, Any]:
+    tasks = rows("SELECT completed FROM tasks")
+    notes = rows("SELECT id FROM notes")
+    subjects = rows("SELECT id FROM subjects")
+    events = rows("SELECT minutes FROM study_events")
+    completed = sum(1 for task in tasks if task["completed"])
+    return {"subjects": len(subjects), "notes": len(notes), "tasks": len(tasks),
+            "completed_tasks": completed,
+            "completion_percent": round(completed * 100 / len(tasks), 1) if tasks else 0,
+            "study_minutes": sum(int(event["minutes"]) for event in events)}
+
+
+@app.post("/api/flashcards/{card_id}/review")
+async def review_flashcard(card_id: int) -> dict[str, Any]:
+    with connect() as db:
+        cur = db.execute("UPDATE flashcards SET review_count=COALESCE(review_count,0)+1 WHERE id=?", (card_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Flashcard not found")
+    return {"success": True, "card_id": card_id}
+
+
+@app.delete("/api/flashcards/{card_id}")
+async def delete_flashcard(card_id: int) -> dict[str, bool]:
+    with connect() as db:
+        cur = db.execute("DELETE FROM flashcards WHERE id=?", (card_id,))
+        if not cur.rowcount:
+            raise HTTPException(404, "Flashcard not found")
+    return {"success": True}
+
+
+@app.get("/api/documents")
+async def list_documents() -> list[dict[str, Any]]:
+    return rows("SELECT id,filename,pages,created_at FROM documents ORDER BY created_at DESC")
+
+
+@app.get("/api/documents/{document_id}/search")
+async def search_document(document_id: str, q: str, top_k: int = 5) -> dict[str, Any]:
+    doc = next(iter(rows("SELECT text,filename FROM documents WHERE id=?", (document_id,))), None)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    matches = lexical_retrieve(q, chunk_document(doc["text"]), top_k=max(1, min(top_k, 10)))
+    return {"document_id": document_id, "filename": doc["filename"],
+            "results": [{"page": item.page, "text": item.text} for item in matches]}
+
+
 @app.post("/api/agent/run")
 async def run_agent(data: AgentRequest) -> dict[str, Any]:
-    """Small, read-only tool runner. It cannot access shell, files or arbitrary URLs."""
-    q = data.goal.lower()
-    steps: list[dict[str, Any]] = []
-    if any(word in q for word in ("calculate", "what is", "compute")):
-        import re
-        match = re.search(r"(-?\d+(?:\.\d+)?(?:\s*[+*/%^-]\s*-?\d+(?:\.\d+)?)+)", data.goal)
-        if match:
-            try:
-                steps.append({"tool": "calculator", "result": safe_calculate(match.group(1).replace("^", "**"))})
-            except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
-                steps.append({"tool": "calculator", "error": "That expression is not supported."})
-    if any(word in q for word in ("progress", "dashboard", "study status")):
-        tasks = rows("SELECT title,completed FROM tasks")
-        subjects, notes = rows("SELECT name FROM subjects"), rows("SELECT id FROM notes")
-        steps.append({"tool": "study_dashboard", "result": {"subjects": len(subjects), "notes": len(notes), "tasks": len(tasks), "completed": sum(1 for task in tasks if task["completed"])}})
-    if not steps:
-        steps.append({"tool": "help", "result": "Available read-only tools: calculator and study dashboard. No files, shell commands, purchases or external actions are permitted."})
-    return {"goal": data.goal, "steps": steps[:data.max_steps], "mode": "read-only"}
+    """Execute bounded, read-only registered tools against local study records."""
+    context = {
+        "subjects": rows("SELECT name,code,daily_minutes,exam_date FROM subjects"),
+        "notes": rows("SELECT title,content,updated_at FROM notes ORDER BY updated_at DESC LIMIT 30"),
+        "tasks": rows("SELECT title,subject,task_date,minutes,completed FROM tasks"),
+        "events": rows("SELECT event_type,minutes,created_at FROM study_events WHERE created_at>=? ORDER BY created_at DESC",
+                       ((date.today() - timedelta(days=7)).isoformat(),)),
+        "focus_subject": "",
+    }
+    return await run_agent_goal(data.goal, context, data.max_steps)
