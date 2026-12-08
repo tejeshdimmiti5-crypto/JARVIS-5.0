@@ -24,6 +24,7 @@ from .agent_mode import run_agent_goal
 from .rag import chunk_document, lexical_retrieve
 from .study import PlanInput, SubjectInput as PlannerSubjectInput, make_plan
 from .tools import list_tools, run_tool
+from .vector_store import delete_document_vectors, index_chunks, semantic_search, vector_store_status
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jarvis")
@@ -128,7 +129,7 @@ async def status() -> dict[str, Any]:
     provider = selected_engine()
     return {"service": "JARVIS 5.0", "ai_engine": provider, "ai_configured": provider in {"gemini", "ollama"},
             "model": settings.gemini_model if provider == "gemini" else settings.ollama_model if provider == "ollama" else "offline",
-            "storage": "local SQLite", "features": ["chat", "history", "notes", "subjects", "tasks", "pdf", "flashcards", "agent"]}
+            "storage": "local SQLite", "vector_store": vector_store_status(), "features": ["chat", "history", "notes", "subjects", "tasks", "pdf", "lexical_rag", "semantic_rag", "flashcards", "analytics", "tools", "agent"]}
 
 
 def offline_reply(question: str) -> str:
@@ -169,7 +170,12 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         if not doc:
             raise HTTPException(404, "Document not found. Upload it again.")
         chunks = chunk_document(doc["text"])
-        matches = lexical_retrieve(req.question, chunks, top_k=6) or chunks[:4]
+        semantic_matches = await semantic_search(req.question, document_id=req.document_id, top_k=6)
+        if semantic_matches:
+            matches = [type(chunks[0])(page=item["page"], text=item["text"]) for item in semantic_matches] if chunks else []
+        else:
+            matches = lexical_retrieve(req.question, chunks, top_k=6)
+        matches = matches or chunks[:4]
         doc_text = "\n\n".join(f"[Page {item.page}]\n{item.text}" for item in matches)
     history = rows("SELECT role,content FROM messages ORDER BY id DESC LIMIT 10")
     history.reverse()
