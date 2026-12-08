@@ -499,9 +499,10 @@ async def search_document(document_id: str, q: str, top_k: int = 5) -> dict[str,
     doc = next(iter(rows("SELECT text,filename FROM documents WHERE id=?", (document_id,))), None)
     if not doc:
         raise HTTPException(404, "Document not found")
-    matches = lexical_retrieve(q, chunk_document(doc["text"]), top_k=max(1, min(top_k, 10)))
-    return {"document_id": document_id, "filename": doc["filename"],
-            "results": [{"page": item.page, "text": item.text} for item in matches]}
+    matches = await semantic_search(q, document_id=document_id, top_k=max(1, min(top_k, 10)))
+    if not matches:
+        matches = [{"page": item.page, "text": item.text} for item in lexical_retrieve(q, chunk_document(doc["text"]), top_k=max(1, min(top_k, 10)))]
+    return {"document_id": document_id, "filename": doc["filename"], "results": matches}
 
 
 @app.post("/api/agent/run")
