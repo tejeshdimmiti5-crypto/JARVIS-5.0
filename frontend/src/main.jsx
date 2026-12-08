@@ -267,21 +267,21 @@ function App() {
     const value = spokenText.trim();
     const q = value.toLowerCase();
     const routes = [
-      [/\\b(chat|assistant)\\b/, "chat"], [/\\b(pdf|document)\\b/, "pdf"],
-      [/\\b(notes?)\\b/, "notes"], [/\\b(quiz|questions)\\b/, "quiz"],
-      [/\\b(planner|study plan)\\b/, "planner"], [/\\b(flashcards?|cards)\\b/, "flashcards"],
-      [/\\b(agent mode|agent)\\b/, "agent"], [/\\b(progress|dashboard|status)\\b/, "progress"]
+      [/\b(chat|assistant)\b/, "chat"], [/\b(pdf|document)\b/, "pdf"],
+      [/\b(notes?)\b/, "notes"], [/\b(quiz|questions)\b/, "quiz"],
+      [/\b(planner|study plan)\b/, "planner"], [/\b(flashcards?|cards)\b/, "flashcards"],
+      [/\b(agent mode|agent)\b/, "agent"], [/\b(progress|dashboard|status)\b/, "progress"]
     ];
-    if (/\\b(daily|morning)\\b.*\\b(briefing|focus)\\b/.test(q) || q.includes("what should i study first")) {
+    if (/\b(daily|morning)\b.*\b(briefing|focus)\b/.test(q) || q.includes("what should i study first")) {
       setAgentGoal("Give me a daily study briefing and recommend what I should focus on first.");
       setTab("agent"); setStatus("Daily briefing command ready in Agent Mode."); return true;
     }
-    if (/\\b(open|show|go to|switch to|take me to)\\b/.test(q)) {
+    if (/\b(open|show|go to|switch to|take me to)\b/.test(q)) {
       const match = routes.find(([pattern]) => pattern.test(q));
       if (match) { setTab(match[1]); setStatus("Voice command: opened " + match[1] + "."); return true; }
     }
-    if (/\\b(create|generate|make)\\b.*\\b(quiz|questions)\\b/.test(q)) {
-      const topic = value.replace(/.*\\b(about|on|for)\\b\\s+/i, "").trim();
+    if (/\b(create|generate|make)\b.*\b(quiz|questions)\b/.test(q)) {
+      const topic = value.replace(/.*\b(about|on|for)\b\s+/i, "").trim();
       if (topic && topic !== value) setQuizTopic(topic);
       setTab("quiz"); setStatus("Quiz workspace opened from your voice command."); return true;
     }
