@@ -142,7 +142,7 @@ def test_chat_uses_relevant_pdf_pages(monkeypatch):
     with connect() as db:
         db.execute("INSERT INTO documents(id,filename,text,pages,created_at) VALUES(?,?,?,?,?)",
                    ("rag-test-doc", "cryptography.pdf",
-                    "PAGE 1\\nRSA uses public and private keys.\\n\\nPAGE 2\\nAES is a symmetric block cipher.",
+                    "PAGE 1\nRSA uses public and private keys.\n\nPAGE 2\nAES is a symmetric block cipher.",
                     2, "2026-12-08T00:00:00+00:00"))
     captured = {}
     async def fake_generate(prompt):
