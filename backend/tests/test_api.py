@@ -48,6 +48,22 @@ def test_agent_calculator_and_limits():
 
 
 
+
+def test_delete_uploaded_pdf():
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    buffer = BytesIO()
+    writer.write(buffer)
+    response = client.post(
+        "/api/pdf/extract",
+        files={"file": ("small.pdf", buffer.getvalue(), "application/pdf")},
+    )
+    assert response.status_code == 200
+    document_id = response.json()["document_id"]
+    assert client.delete(f"/api/pdf/{document_id}").json()["success"] is True
+    assert client.delete(f"/api/pdf/{document_id}").status_code == 404
+
+
 def test_pdf_page_limit():
     writer = PdfWriter()
     for _ in range(201):
