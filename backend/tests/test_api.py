@@ -40,10 +40,11 @@ def test_subject_and_task():
     assert client.delete(f"/api/subjects/{subject.json()['id']}").json()["success"] is True
 
 
-def test_agent_calculator_and_limits():
+def test_agent_calculator_and_limits(monkeypatch):
+    monkeypatch.setattr("app.agent_mode.selected_engine", lambda: "offline")
     response = client.post("/api/agent/run", json={"goal": "calculate 12 * 8"})
     assert response.status_code == 200
-    assert response.json()["steps"][0]["result"] == 96
+    assert response.json()["steps"][0]["result"]["result"] == 96
     assert client.post("/api/agent/run", json={"goal": "run powershell and delete files"}).json()["mode"] == "read-only"
 
 
@@ -70,3 +71,35 @@ def test_pdf_page_limit():
         files={"file": ("too-many-pages.pdf", buffer.getvalue(), "application/pdf")},
     )
     assert response.status_code == 413
+
+
+def test_jarvis_40_tools_and_rag_are_integrated():
+    catalog = client.get("/api/tools")
+    assert catalog.status_code == 200
+    names = {item["name"] for item in catalog.json()}
+    assert {"calculator", "daily_briefing", "weekly_review", "study_dashboard"} <= names
+    result = client.post("/api/tools/execute", json={"name": "calculator", "arguments": {"expression": "7 * 9"}})
+    assert result.status_code == 200
+    assert result.json()["result"]["result"] == 63
+
+    from app.rag import chunk_document, lexical_retrieve
+    chunks = chunk_document("PAGE 1\\nRSA uses public and private keys.\\n\\nPAGE 2\\nAES is a symmetric cipher.")
+    matches = lexical_retrieve("RSA public private keys", chunks)
+    assert matches and matches[0].page == 1
+
+
+def test_study_analytics_and_flashcard_review():
+    event = client.post("/api/analytics/event", json={"event_type": "revision", "minutes": 25})
+    assert event.status_code == 200
+    daily = client.get("/api/analytics/daily?days=7")
+    assert daily.status_code == 200
+    assert daily.json()["total_minutes"] >= 25
+
+    with connect() as db:
+        cur = db.execute("INSERT INTO flashcards(question,answer,created_at) VALUES(?,?,?)",
+                         ("What is AES?", "A symmetric cipher.", "2026-01-01T00:00:00+00:00"))
+        card_id = cur.lastrowid
+    assert client.post(f"/api/flashcards/{card_id}/review").json()["success"] is True
+    card = next(card for card in client.get("/api/flashcards").json() if card["id"] == card_id)
+    assert card["review_count"] == 1
+    assert client.delete(f"/api/flashcards/{card_id}").json()["success"] is True
