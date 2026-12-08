@@ -63,6 +63,7 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL, review_count INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL, text TEXT NOT NULL, pages INTEGER NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS study_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS preferences (id INTEGER PRIMARY KEY CHECK(id=1), daily_minutes INTEGER NOT NULL DEFAULT 120, focus_subject TEXT NOT NULL DEFAULT '');
         """)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(flashcards)").fetchall()}
         if "review_count" not in columns:
@@ -424,6 +425,28 @@ async def execute_registered_tool(data: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.get("/api/preferences")
+async def get_preferences() -> dict[str, Any]:
+    result = next(iter(rows("SELECT daily_minutes,focus_subject FROM preferences WHERE id=1")), None)
+    if result:
+        return result
+    return {"daily_minutes": 120, "focus_subject": ""}
+
+
+@app.patch("/api/preferences")
+async def update_preferences(data: dict[str, Any]) -> dict[str, Any]:
+    daily_minutes = data.get("daily_minutes", 120)
+    focus_subject = data.get("focus_subject", "")
+    if not isinstance(daily_minutes, int) or isinstance(daily_minutes, bool) or not 15 <= daily_minutes <= 720:
+        raise HTTPException(400, "daily_minutes must be between 15 and 720.")
+    if not isinstance(focus_subject, str) or len(focus_subject) > 100:
+        raise HTTPException(400, "focus_subject must be 100 characters or fewer.")
+    with connect() as db:
+        db.execute("INSERT INTO preferences(id,daily_minutes,focus_subject) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET daily_minutes=excluded.daily_minutes,focus_subject=excluded.focus_subject",
+                   (daily_minutes, focus_subject.strip()))
+    return await get_preferences()
+
+
 @app.post("/api/analytics/event")
 async def record_study_event(data: dict[str, Any]) -> dict[str, Any]:
     event_type = str(data.get("event_type", "study"))[:40]
@@ -514,6 +537,6 @@ async def run_agent(data: AgentRequest) -> dict[str, Any]:
         "tasks": rows("SELECT title,subject,task_date,minutes,completed FROM tasks"),
         "events": rows("SELECT event_type,minutes,created_at FROM study_events WHERE created_at>=? ORDER BY created_at DESC",
                        ((date.today() - timedelta(days=7)).isoformat(),)),
-        "focus_subject": "",
+        "focus_subject": (next(iter(rows("SELECT focus_subject FROM preferences WHERE id=1")), {}) or {}).get("focus_subject", ""),
     }
     return await run_agent_goal(data.goal, context, data.max_steps)
