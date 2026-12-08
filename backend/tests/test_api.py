@@ -161,6 +161,18 @@ def test_chat_uses_relevant_pdf_pages(monkeypatch):
     assert "AES is a symmetric block cipher" not in captured["prompt"]
 
 
+
+def test_quiz_mode_builds_five_question_exam_prompt(monkeypatch):
+    captured = {}
+    async def fake_generate(prompt):
+        captured["prompt"] = prompt
+        return "1. Sample MCQ\\nA) One\\nB) Two\\nC) Three\\nD) Four\\nAnswer: B", "mock-model"
+    monkeypatch.setattr("app.main.generate_text", fake_generate)
+    response = client.post("/api/chat", json={"question": "Create a quiz about RSA", "task": "quiz"})
+    assert response.status_code == 200
+    assert "Sample MCQ" in response.json()["answer"]
+    assert "Create exactly five MCQs" in captured["prompt"]
+
 def test_production_api_requires_bearer_token(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr("app.main.settings", SimpleNamespace(environment="production"))
