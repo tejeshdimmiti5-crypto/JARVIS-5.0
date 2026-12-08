@@ -257,9 +257,9 @@ function App() {
     } catch (error) { setStatus(error.message); }
   }
 
-  async function runAgent() {
+  async function runAgent(goal = agentGoal) {
     setBusy(true);
-    try { setAgentResult(await request("/api/agent/run", json("POST", { goal: agentGoal, max_steps: 4 }))); }
+    try { setAgentResult(await request("/api/agent/run", json("POST", { goal, max_steps: 4 }))); }
     catch (error) { setStatus(error.message); }
     finally { setBusy(false); }
   }
@@ -273,8 +273,8 @@ function App() {
       [/\b(agent mode|agent)\b/, "agent"], [/\b(progress|dashboard|status)\b/, "progress"]
     ];
     if (/\b(daily|morning)\b.*\b(briefing|focus)\b/.test(q) || q.includes("what should i study first")) {
-      setAgentGoal("Give me a daily study briefing and recommend what I should focus on first.");
-      setTab("agent"); setStatus("Daily briefing command ready in Agent Mode."); return true;
+      const goal = "Give me a daily study briefing and recommend what I should focus on first.";
+      setAgentGoal(goal); setTab("agent"); setStatus("Preparing your daily study briefing…"); runAgent(goal); return true;
     }
     if (/\b(open|show|go to|switch to|take me to)\b/.test(q)) {
       const match = routes.find(([pattern]) => pattern.test(q));
