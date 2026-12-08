@@ -136,3 +136,29 @@ def test_auth_accounts_are_isolated():
     assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token_one}"}).json()["email"] == email_one
     assert client.post("/api/auth/login", json={"email": email_one, "password": password}).status_code == 200
     assert client.post("/api/auth/login", json={"email": email_one, "password": "wrongpass"}).status_code == 401
+
+
+def test_chat_uses_relevant_pdf_pages(monkeypatch):
+    with connect() as db:
+        db.execute("INSERT INTO documents(id,filename,text,pages,created_at) VALUES(?,?,?,?,?)",
+                   ("rag-test-doc", "cryptography.pdf",
+                    "PAGE 1\\nRSA uses public and private keys.\\n\\nPAGE 2\\nAES is a symmetric block cipher.",
+                    2, "2026-12-08T00:00:00+00:00"))
+    captured = {}
+    async def fake_generate(prompt):
+        captured["prompt"] = prompt
+        return "Grounded test answer.", "mock-model"
+    monkeypatch.setattr("app.main.generate_text", fake_generate)
+    response = client.post("/api/chat", json={"question": "Explain RSA public and private keys", "document_id": "rag-test-doc"})
+    assert response.status_code == 200
+    assert "Grounded test answer." == response.json()["answer"]
+    assert "[Page 1]" in captured["prompt"]
+    assert "RSA uses public and private keys" in captured["prompt"]
+    assert "AES is a symmetric block cipher" not in captured["prompt"]
+
+
+def test_production_api_requires_bearer_token(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr("app.main.settings", SimpleNamespace(environment="production"))
+    response = client.get("/api/notes")
+    assert response.status_code == 401
