@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import ast
-from contextlib import asynccontextmanager
-import json
-import logging
+from contextlib import asynccontextmanagerimport logging
 import math
 import operator
 import sqlite3
@@ -58,11 +56,6 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL, text TEXT NOT NULL, pages INTEGER NOT NULL, created_at TEXT NOT NULL);
         """)
-
-
-@app.on_event("startup")
-def startup() -> None:
-    init_db()
 
 
 def now_iso() -> str:
