@@ -19,6 +19,11 @@ from pypdf import PdfReader
 from .config import BACKEND_DIR, settings
 from .engine import generate_text, selected_engine
 from .health import router as health_router
+from .agents import route_agent
+from .agent_mode import run_agent_goal
+from .rag import chunk_document, lexical_retrieve
+from .study import PlanInput, SubjectInput as PlannerSubjectInput, make_plan
+from .tools import list_tools, run_tool
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jarvis")
@@ -56,6 +61,7 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', task_date TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30, completed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS flashcards (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL, text TEXT NOT NULL, pages INTEGER NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS study_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
         """)
 
 
@@ -156,7 +162,9 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         doc = next(iter(rows("SELECT text,filename FROM documents WHERE id=?", (req.document_id,))), None)
         if not doc:
             raise HTTPException(404, "Document not found. Upload it again.")
-        doc_text = doc["text"]
+        chunks = chunk_document(doc["text"])
+        matches = lexical_retrieve(req.question, chunks, top_k=6) or chunks[:4]
+        doc_text = "\n\n".join(f"[Page {item.page}]\n{item.text}" for item in matches)
     history = rows("SELECT role,content FROM messages ORDER BY id DESC LIMIT 10")
     history.reverse()
     with connect() as db:
@@ -269,20 +277,15 @@ async def delete_task(task_id: int) -> dict[str, bool]:
 
 @app.post("/api/study/plan")
 async def study_plan(days: int = 7) -> dict[str, Any]:
-    days = max(1, min(days, 30))
     subjects = rows("SELECT * FROM subjects ORDER BY exam_date IS NULL,exam_date,name")
     if not subjects:
         raise HTTPException(400, "Add at least one subject first.")
-    today = date.today()
-    tasks = []
-    for offset in range(days):
-        subject = subjects[offset % len(subjects)]
-        due = date.fromisoformat(subject["exam_date"]) if subject["exam_date"] else None
-        left = (due - today).days if due else None
-        topic = "Priority revision" if left is not None and left <= 7 else "Revision and practice"
-        tasks.append({"day": offset + 1, "date": (today + timedelta(days=offset)).isoformat(),
-                      "subject": subject["name"], "minutes": subject["daily_minutes"], "topic": topic})
-    return {"tasks": tasks, "created_at": now_iso()}
+    data = PlanInput(subjects=[
+        PlannerSubjectInput(name=s["name"], code=s["code"], daily_minutes=s["daily_minutes"],
+                            exam_date=date.fromisoformat(s["exam_date"]) if s["exam_date"] else None)
+        for s in subjects
+    ], days=max(1, min(days, 30)))
+    return make_plan(data).model_dump()
 
 
 @app.post("/api/pdf/extract")
