@@ -157,7 +157,7 @@ If Qdrant or embedding configuration is unavailable, JARVIS falls back to lexica
 - Semantic search is optional and requires Gemini embeddings plus Qdrant; lexical retrieval is the default fallback.
 - The planner is exam-urgency/workload weighted, not a full calendar optimizer.
 - Agent Mode is intentionally read-only and bounded.
-- CI checks run on GitHub-hosted Linux runners. They do not prove the app has been tested on your Windows machine or deployed.
+- CI runs backend tests and a frontend production build on both Ubuntu and Windows GitHub-hosted runners. This improves Windows compatibility coverage but does not replace testing on your own machine or verify a deployment.
 
 ## JARVIS 4.0 migration
 
