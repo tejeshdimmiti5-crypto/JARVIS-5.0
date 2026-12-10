@@ -255,7 +255,7 @@ async def status() -> dict[str, Any]:
     provider = selected_engine()
     return {"service": "JARVIS 5.0", "ai_engine": provider, "ai_configured": provider in {"gemini", "ollama"},
             "model": settings.gemini_model if provider == "gemini" else settings.ollama_model if provider == "ollama" else "offline",
-            "storage": "local SQLite", "vector_store": vector_store_status(), "features": ["auth", "chat", "history", "notes", "subjects", "tasks", "preferences", "pdf", "lexical_rag", "semantic_rag", "quiz", "flashcards", "analytics", "tools", "agent"]}
+            "storage": "persistent SQLite" if settings.environment == "production" else "local SQLite", "vector_store": vector_store_status(), "features": ["auth", "chat", "history", "notes", "subjects", "tasks", "preferences", "pdf", "lexical_rag", "semantic_rag", "quiz", "flashcards", "analytics", "tools", "agent"]}
 
 
 def offline_reply(question: str) -> str:
