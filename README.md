@@ -164,3 +164,16 @@ If Qdrant or embedding configuration is unavailable, JARVIS falls back to lexica
 ## JARVIS 4.0 migration
 
 JARVIS 5.0 adapts the 4.0 provider approach, specialist agents, safe tool registry, Agent Mode, page-aware RAG, optional vector store, weighted planner, study analytics, Argon2/JWT authentication and per-account data isolation. The 5.0 frontend retains its own command-center implementation. The original JARVIS 4.0 repository remains unchanged.
+
+## Deploy to Render
+
+The repository includes a `render.yaml` Blueprint for the API and frontend.
+
+1. In Render, create a new **Blueprint** from this repository and apply the blueprint.
+2. In the `jarvis-5-api` service, set `GEMINI_API_KEY` to your Gemini key. Set `ALLOWED_ORIGINS` to the exact deployed frontend origin (for example, `https://your-frontend.onrender.com`; no trailing slash).
+3. In the `jarvis-5-web` static site, set `VITE_API_URL` to the API origin (for example, `https://your-api.onrender.com`; no trailing slash), then trigger a new deploy.
+4. Keep the API disk mounted at `/var/data`. The app stores its authentication database and each user's SQLite workspace under `JARVIS_DATA_DIR`; never remove or replace this disk if you need to retain user data.
+5. Add `QDRANT_URL` and `QDRANT_API_KEY` to the API only if you want semantic PDF search. Without them, page-aware lexical retrieval remains available.
+6. Confirm `/api/health` returns `status: ok`, then register a test account and verify notes and a PDF remain after an API redeploy.
+
+**Deployment notes:** Render persistent disks are required for SQLite data to survive service replacement; they constrain the service to a single instance. The Blueprint creates a 1 GB disk, which may incur a Render charge. The frontend's `VITE_API_URL` is embedded at build time, so redeploy the static site after changing it. Never commit API keys or JWT secrets.
