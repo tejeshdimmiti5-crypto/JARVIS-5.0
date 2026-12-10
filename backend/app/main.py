@@ -50,6 +50,19 @@ app.include_router(health_router, prefix="/api")
 
 
 @app.middleware("http")
+async def api_security_headers(request: Request, call_next):
+    """Prevent browsers and shared caches from retaining private API responses."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+@app.middleware("http")
 async def user_database_middleware(request: Request, call_next):
     path = request.url.path
     if path in {"/", "/api/health", "/api/health/ready", "/api/auth/register", "/api/auth/login", "/docs", "/openapi.json"}:
