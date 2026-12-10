@@ -178,3 +178,13 @@ def test_production_api_requires_bearer_token(monkeypatch):
     monkeypatch.setattr("app.main.settings", SimpleNamespace(environment="production"))
     response = client.get("/api/notes")
     assert response.status_code == 401
+
+def test_api_responses_disable_caching_and_set_security_headers():
+    response = client.get("/api/notes")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
