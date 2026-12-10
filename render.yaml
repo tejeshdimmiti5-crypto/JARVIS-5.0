@@ -24,10 +24,6 @@ services:
         value: gemini-2.0-flash
       - key: AI_ENGINE
         value: auto
-      - key: QDRANT_URL
-        sync: false
-      - key: QDRANT_API_KEY
-        sync: false
       - key: ALLOWED_ORIGINS
         sync: false
 
@@ -37,6 +33,10 @@ services:
     rootDir: frontend
     buildCommand: npm install && npm run build
     staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
     envVars:
       - key: VITE_API_URL
         sync: false
