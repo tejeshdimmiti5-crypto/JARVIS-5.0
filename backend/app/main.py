@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import os
 import sqlite3
 import uuid
 from contextvars import ContextVar
@@ -28,7 +29,7 @@ from .vector_store import delete_document_vectors, index_chunks, semantic_search
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("jarvis")
-DATA_DIR = BACKEND_DIR / "data"
+DATA_DIR = Path(os.getenv("JARVIS_DATA_DIR", str(BACKEND_DIR / "data"))).expanduser()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "jarvis.db"
 AUTH_DB_PATH = DATA_DIR / "auth.sqlite3"
@@ -117,6 +118,8 @@ def connect() -> sqlite3.Connection:
     db = sqlite3.connect(db_path, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA busy_timeout=10000")
+    db.execute("PRAGMA journal_mode=WAL")
     return db
 
 
